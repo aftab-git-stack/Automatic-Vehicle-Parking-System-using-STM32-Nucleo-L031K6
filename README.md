@@ -189,6 +189,232 @@ GND  ---|             |
 
 ---
 
+```c
+
+#include "main.h"
+#include <stdio.h>
+#include <string.h>
+
+/* UART handle */
+UART_HandleTypeDef huart2;
+
+/* Parking slot status */
+uint8_t slot1Occupied = 0;
+uint8_t slot2Occupied = 0;
+
+/* Function declarations */
+void SystemClock_Config(void);
+static void MX_GPIO_Init(void);
+static void MX_USART2_UART_Init(void);
+
+void PrintParkingStatus(void)
+{
+    char message[200];
+
+    uint8_t occupiedSlots = slot1Occupied + slot2Occupied;
+    uint8_t availableSlots = 2 - occupiedSlots;
+
+    /* Control Parking Full LED */
+    if (availableSlots == 0)
+    {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_3, GPIO_PIN_SET);
+    }
+    else
+    {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_3, GPIO_PIN_RESET);
+    }
+
+    /* Prepare parking status message */
+    snprintf(message, sizeof(message),
+             "\r\n--------------------------\r\n"
+             "Slot 1: %s\r\n"
+             "Slot 2: %s\r\n"
+             "Available Slots: %d\r\n"
+             "Parking Status: %s\r\n"
+             "Entry Gate: %s\r\n"
+             "--------------------------\r\n",
+
+             slot1Occupied ? "OCCUPIED" : "AVAILABLE",
+             slot2Occupied ? "OCCUPIED" : "AVAILABLE",
+             availableSlots,
+             availableSlots == 0 ? "FULL" : "SPACE AVAILABLE",
+             availableSlots == 0 ? "CLOSED" : "OPEN");
+
+    /* Send data through UART */
+    HAL_UART_Transmit(&huart2,
+                      (uint8_t *)message,
+                      strlen(message),
+                      HAL_MAX_DELAY);
+}
+
+int main(void)
+{
+    HAL_Init();
+
+    SystemClock_Config();
+
+    MX_GPIO_Init();
+    MX_USART2_UART_Init();
+
+    /* Display initial parking status */
+    PrintParkingStatus();
+
+    while (1)
+    {
+        /* Check Slot 1 pushbutton */
+        if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_12) == GPIO_PIN_RESET)
+        {
+            HAL_Delay(30);
+
+            if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_12) == GPIO_PIN_RESET)
+            {
+                slot1Occupied = !slot1Occupied;
+
+                PrintParkingStatus();
+
+                /* Wait until button is released */
+                while (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_12) == GPIO_PIN_RESET)
+                {
+                    HAL_Delay(10);
+                }
+            }
+        }
+
+        /* Check Slot 2 pushbutton */
+        if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_0) == GPIO_PIN_RESET)
+        {
+            HAL_Delay(30);
+
+            if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_0) == GPIO_PIN_RESET)
+            {
+                slot2Occupied = !slot2Occupied;
+
+                PrintParkingStatus();
+
+                /* Wait until button is released */
+                while (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_0) == GPIO_PIN_RESET)
+                {
+                    HAL_Delay(10);
+                }
+            }
+        }
+
+        HAL_Delay(10);
+    }
+}
+
+/* System Clock Configuration */
+void SystemClock_Config(void)
+{
+    RCC_OscInitTypeDef RCC_OscInitStruct = {0};
+    RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
+
+    __HAL_RCC_PWR_CLK_ENABLE();
+
+    __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
+
+    RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+    RCC_OscInitStruct.HSIState = RCC_HSI_ON;
+    RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+    RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
+
+    if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
+    {
+        Error_Handler();
+    }
+
+    RCC_ClkInitStruct.ClockType =
+        RCC_CLOCKTYPE_HCLK |
+        RCC_CLOCKTYPE_SYSCLK |
+        RCC_CLOCKTYPE_PCLK1;
+
+    RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
+    RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
+    RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
+
+    if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_0) != HAL_OK)
+    {
+        Error_Handler();
+    }
+}
+
+/* GPIO Configuration */
+static void MX_GPIO_Init(void)
+{
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+    /* Enable GPIO clocks */
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+
+    /* Initially turn OFF parking LED */
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_3, GPIO_PIN_RESET);
+
+    /* PA12: Slot 1 Pushbutton */
+    GPIO_InitStruct.Pin = GPIO_PIN_12;
+    GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+    /* PB0: Slot 2 Pushbutton */
+    GPIO_InitStruct.Pin = GPIO_PIN_0;
+    GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+    /* PB3: Parking Full LED */
+    GPIO_InitStruct.Pin = GPIO_PIN_3;
+    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+}
+
+/* USART2 Configuration */
+static void MX_USART2_UART_Init(void)
+{
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+    __HAL_RCC_USART2_CLK_ENABLE();
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+
+    /* PA2: USART2 TX, PA15: USART2 RX */
+    GPIO_InitStruct.Pin = GPIO_PIN_2 | GPIO_PIN_15;
+    GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+    GPIO_InitStruct.Alternate = GPIO_AF4_USART2;
+
+    HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+    huart2.Instance = USART2;
+    huart2.Init.BaudRate = 115200;
+    huart2.Init.WordLength = UART_WORDLENGTH_8B;
+    huart2.Init.StopBits = UART_STOPBITS_1;
+    huart2.Init.Parity = UART_PARITY_NONE;
+    huart2.Init.Mode = UART_MODE_TX_RX;
+    huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+    huart2.Init.OverSampling = UART_OVERSAMPLING_16;
+
+    if (HAL_UART_Init(&huart2) != HAL_OK)
+    {
+        Error_Handler();
+    }
+}
+
+/* Error Handler */
+void Error_Handler(void)
+{
+    __disable_irq();
+
+    while (1)
+    {
+    }
+}
+
+```
+---
+
 ## Pushbutton Logic
 
 The pushbuttons are configured using the STM32 **internal pull-up resistors**.
